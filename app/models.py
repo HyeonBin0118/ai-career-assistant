@@ -3,6 +3,20 @@ from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.database import Base
 
+class User(Base):
+    """
+    사용자 계정.
+    이메일/비밀번호 기반 인증.
+    """
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(200), unique=True, nullable=False, index=True)
+    hashed_password = Column(String(500), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    sessions = relationship("InterviewSession", back_populates="user")
+
 
 class InterviewSession(Base):
     """
@@ -12,6 +26,7 @@ class InterviewSession(Base):
     __tablename__ = "interview_sessions"
 
     id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)  # nullable=True: 기존 데이터 보호
     resume_text = Column(Text, nullable=False)
     job_url = Column(String(500), nullable=False)
     company = Column(String(200))
@@ -19,6 +34,7 @@ class InterviewSession(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     questions = relationship("Question", back_populates="session", cascade="all, delete")
+    user = relationship("User", back_populates="sessions")
 
 
 class Question(Base):
