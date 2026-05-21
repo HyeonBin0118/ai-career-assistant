@@ -13,13 +13,65 @@ client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 
 # ──────────────────────────────────────────────
+# 인증 함수
+# ──────────────────────────────────────────────
+
+def get_auth_headers() -> dict:
+    """JWT 토큰을 헤더에 포함"""
+    token = st.session_state.get("token")
+    if token:
+        return {"Authorization": f"Bearer {token}"}
+    return {}
+
+
+def show_login_page():
+    """로그인/회원가입 페이지"""
+    st.title("🤖 AI Career Assistant")
+    st.markdown("로그인 후 이용할 수 있습니다.")
+    st.divider()
+
+    tab1, tab2 = st.tabs(["로그인", "회원가입"])
+
+    with tab1:
+        email = st.text_input("이메일", key="login_email")
+        password = st.text_input("비밀번호", type="password", key="login_password")
+        if st.button("로그인"):
+            res = requests.post(f"{API_BASE}/auth/login", data={
+                "username": email,
+                "password": password,
+            })
+            if res.status_code == 200:
+                st.session_state.token = res.json()["access_token"]
+                st.session_state.user_email = email
+                st.rerun()
+            else:
+                st.error("이메일 또는 비밀번호가 올바르지 않습니다.")
+
+    with tab2:
+        email = st.text_input("이메일", key="register_email")
+        password = st.text_input("비밀번호", type="password", key="register_password")
+        if st.button("회원가입"):
+            res = requests.post(f"{API_BASE}/auth/register", json={
+                "email": email,
+                "password": password,
+            })
+            if res.status_code == 200:
+                st.session_state.token = res.json()["access_token"]
+                st.session_state.user_email = email
+                st.success("회원가입 완료!")
+                st.rerun()
+            else:
+                st.error(f"회원가입 실패: {res.json().get('detail', '알 수 없는 오류')}")
+
+
+# ──────────────────────────────────────────────
 # API 공통 함수
 # ──────────────────────────────────────────────
 
 def api_post(endpoint: str, **kwargs) -> dict:
     """FastAPI POST 요청 공통 함수"""
     try:
-        res = requests.post(f"{API_BASE}/{endpoint}", **kwargs)
+        res = requests.post(f"{API_BASE}/{endpoint}", headers=get_auth_headers(), **kwargs)
         return res.json()
     except Exception as e:
         return {"error": str(e)}
@@ -28,7 +80,7 @@ def api_post(endpoint: str, **kwargs) -> dict:
 def api_get(endpoint: str) -> dict:
     """FastAPI GET 요청 공통 함수"""
     try:
-        res = requests.get(f"{API_BASE}/{endpoint}")
+        res = requests.get(f"{API_BASE}/{endpoint}", headers=get_auth_headers())
         return res.json()
     except Exception as e:
         return {"error": str(e)}
@@ -48,6 +100,13 @@ def render_sidebar() -> str:
         </div>
         """, unsafe_allow_html=True)
         st.markdown("---")
+        st.markdown(f"👤 {st.session_state.get('user_email', '')}")
+        if st.button("로그아웃"):
+            del st.session_state.token
+            del st.session_state.user_email
+            st.rerun()
+        st.markdown("---")
+        
         st.markdown("**📌 메뉴**")
         page = st.radio(
             "메뉴",
@@ -349,6 +408,12 @@ def show_history():
 def main():
     """앱 진입점"""
     st.set_page_config(page_title="AI Career Assistant", page_icon="🤖", layout="wide")
+
+    # 로그인 체크
+    if "token" not in st.session_state:
+        show_login_page()
+        return
+
     page = render_sidebar()
 
     if page == "🏠 홈":
