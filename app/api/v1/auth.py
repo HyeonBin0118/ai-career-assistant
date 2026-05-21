@@ -52,5 +52,5 @@ def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depend
 
 
 @router.get("/auth/me")
-def me(current_user: models.User = Depends(get_current_user_dependency)):
+def me(current_user: models.User = Depends(get_current_user)):
     return {"id": current_user.id, "email": current_user.email}
