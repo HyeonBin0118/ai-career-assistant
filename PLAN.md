@@ -9,7 +9,6 @@
 - [x] Redis 캐싱 성능 측정 (25% 응답시간 단축 확인)
 - [x] 평가 일관성 및 프롬프트 개선 효과 정량 테스트
 - [x] Celery 비동기 처리 (30초 → 2.1초, 93% 단축)
-- [x] GitHub Actions CI 구성
 - [x] Edge-TTS 기반 면접관 음성 출력
 - [x] Whisper STT 한국어 음성 인식
 - [x] GPT-4o-mini 꼬리질문 대화 루프
@@ -24,20 +23,10 @@
 - [x] README 전면 개편 + 스크린샷 교체
 - [x] API.md 최신화
 - [x] 데모 영상 제작 (YouTube)
-- [x] AWS EC2 인스턴스 생성 + Docker 설치
-
----
-
-## Phase 2 — AWS 배포 (진행 중)
-
-**목표:** localhost를 실제 URL로 공개
-
-**할 것:**
-- [ ] EC2에 코드 배포 + 환경변수 설정
-- [ ] docker-compose up + 서비스 확인
-- [ ] 포트 열기 (8000, 8501)
-- [ ] HTTPS 설정 (Let's Encrypt)
-- [ ] GitHub Actions 자동 배포 연결
+- [x] AWS EC2 배포 (FastAPI + PostgreSQL + Redis + Celery)
+- [x] GitHub Actions CI — push 시 pytest 자동 실행
+- [x] GitHub Actions CD — push 시 EC2 자동 배포
+- [x] 라이브 데모 링크 공개 (http://43.200.8.205:8000/docs)
 
 ---
 
@@ -50,10 +39,10 @@
 - [ ] WebSocket 기반 실시간 진행률 전송
 - [ ] Rubric 기반 평가 체계 명시화
 - [ ] Human Evaluation 실험
+- [ ] HTTPS 설정 (Let's Encrypt)
 
 ---
 
 ## 참고
 
-- Phase 2 배포 완료 후 README에 라이브 데모 링크 추가
 - 각 Phase 완료 후 정량 측정 결과 기록
