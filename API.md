@@ -1,8 +1,10 @@
 # API 명세
 
-Base URL: `http://localhost:8000/api/v1`
+Base URL: `http://43.200.8.205:8000/api/v1`
 
-Swagger UI: `http://localhost:8000/docs`
+Swagger UI: `http://43.200.8.205:8000/docs`
+
+> 로컬 실행 시: `http://localhost:8000/api/v1`
 
 ---
 
@@ -69,13 +71,15 @@ Request:
     "specificity": 7,
     "logic": 8,
     "communication": 9,
-    "total": 80,
+    "total": 32,
     "strengths": ["구체적인 수치로 설명", "기술 선택 이유 명확"],
     "improvements": ["초기 답변 불명확", "커뮤니케이션 개선 필요"],
     "summary": "전반적으로 기술 이해도가 높음"
   }
 }
 ```
+
+> 음성 면접 평가 항목은 각 0~10점, total은 0~50점입니다.
 
 Response:
 ```json
@@ -134,8 +138,7 @@ Response (완료):
   "answer_text": "저는 FastAPI를 사용하여...",
   "logic_score": 4,
   "specificity_score": 5,
-  "time_score": 5,
-  "total_score": 14,
+  "total_score": 9,
   "feedback": "구체적인 수치와 사례를 잘 활용했습니다."
 }
 ```
@@ -165,6 +168,8 @@ Response:
   "feedback": "구체적인 수치와 사례를 잘 포함했습니다."
 }
 ```
+
+> 텍스트 답변은 시간 측정 없이 논리성(0~5) + 구체성(0~5)으로 평가, 최대 10점입니다.
 
 ---
 
