@@ -66,35 +66,40 @@
 ---
 
 ## 시스템 아키텍처
+
+```
 [Streamlit UI]
 │  로그인 → JWT 토큰 발급 → 모든 API 호출에 Bearer 토큰 첨부
 │
 ▼
 [Edge-TTS] ← [GPT-4o-mini] ←── [FastAPI] ──────► [PostgreSQL]
 꼬리질문 생성         │               (users / sessions / questions
-│                / answers / evaluations)
-│
-│  ──────► [Redis]
-[Whisper STT] → 음성 인식           │           (캐시 + 메시지 브로커)
-│               │
-│               ▼
-│          [Celery Worker]
-│            (Whisper 음성 변환)
-│               │
-└──────► [OpenAI API] ◄┘
+                      │                / answers / evaluations)
+                      │
+                      ├──────► [Redis]
+[Whisper STT] → 음성 인식    │    (캐시 + 메시지 브로커)
+                      │        │
+                      │        ▼
+                      │   [Celery Worker]
+                      │   (Whisper 음성 변환)
+                      │        │
+                      └──────► [OpenAI API] ◄┘
+```
 
-- API 서버: FastAPI (uvicorn)
-- 통합 UI: Streamlit
-- 인증: JWT (python-jose) + bcrypt 해시
-- DB: PostgreSQL (5개 테이블)
-- 캐시 + 메시지 브로커: Redis 단일 인스턴스
-- 비동기 워커: Celery
-- 컨테이너: Docker Compose
-- 배포: AWS EC2 + GitHub Actions CI/CD
+- **API 서버**: FastAPI (uvicorn)
+- **통합 UI**: Streamlit
+- **인증**: JWT (python-jose) + bcrypt 해시
+- **DB**: PostgreSQL (5개 테이블)
+- **캐시 + 메시지 브로커**: Redis 단일 인스턴스
+- **비동기 워커**: Celery
+- **컨테이너**: Docker Compose
+- **배포**: AWS EC2 + GitHub Actions CI/CD
 
 ---
 
 ## 프로젝트 구조
+
+```
 ai-career-assistant/
 ├── .github/workflows/
 │   ├── ci.yml                 # push 시 pytest 자동 실행
@@ -126,40 +131,56 @@ ai-career-assistant/
 ├── tests/
 ├── docker-compose.yml
 └── requirements.txt
+```
 
 ---
 
 ## DB 모델
+
+```
 User ─┐
-│
-▼
+      │
+      ▼
 InterviewSession → Question → Answer → EvaluationResult
 (공고 + 이력서)    (질문 8개)  (텍스트/음성)  (GPT 평가)
+```
 
 세션은 사용자에 종속됩니다. 텍스트 면접과 음성 면접 모두 동일한 구조에 저장되어 반복 연습 시 점수 변화를 추적할 수 있습니다.
 
 ---
 
 ## 사용 흐름
-[로그인]
+
+**[로그인]**
+```
 이메일 + 비밀번호 입력 → JWT 토큰 발급 → 이후 모든 API 호출에 자동 첨부
-[자소서 작성]
+```
+
+**[자소서 작성]**
+```
 채용공고 URL + 이력서 입력
 → 공고 크롤링 + 분석 (Redis 캐싱)
 → 맞춤형 자소서 생성
 → 구체성/직무연관성/구조 품질 평가
 → 면접 연습으로 연결
-[면접 연습]
+```
+
+**[면접 연습]**
+```
 공고 + 이력서 기반 질문 8개 생성
 → 텍스트로 답변 입력
 → 논리성/구체성 항목별 점수 + 피드백 + 모범 답안
 → 면접 완료 리포트
-[음성 대화형 면접]
+```
+
+**[음성 대화형 면접]**
+```
 이름/직무 입력 (+ 선택: 채용공고 URL)
 → 면접관 음성 질문 (Edge-TTS)
 → 마이크 답변 → Whisper 인식 → 꼬리질문 생성
 → 10턴 반복 후 항목별 평가 리포트
 → 대화 기록 DB 저장
+```
 
 모든 연습 기록은 PostgreSQL에 사용자별로 저장되어 재조회 가능합니다.
 
@@ -307,7 +328,7 @@ python evaluation/eval_async_performance.py
 
 ## CI/CD
 
-`.github/workflows/ci.yml` — main 브랜치에 push할 때마다 PostgreSQL/Redis 서비스 컨테이너를 띄우고 pytest 실행.
+`.github/workflows/ci.yml` — main 브랜치에 push할 때마다 PostgreSQL/Redis 서비스 컨테이너를 띄우고 pytest 실행. 단순 유닛 테스트가 아닌 실제 DB/캐시 연동까지 포함한 통합 테스트.
 
 `.github/workflows/cd.yml` — 테스트 통과 시 SSH로 EC2에 접속해 git pull + docker compose 재시작. 배포 자동화로 수동 SSH 작업과 휴먼 에러를 제거.
 
@@ -324,9 +345,9 @@ python evaluation/eval_async_performance.py
 
 ## 한계 인정
 
-GPT 평가의 한계 — 평가자도 GPT, 생성자도 GPT인 구조이므로 자기 평가에 관대해질 가능성이 있습니다. 답변 품질별로 점수 차이는 명확하지만(좋은 답 15점 vs 나쁜 답 7점), 절대적인 평가 신뢰도는 사람 평가와의 교차 검증이 필요합니다. 이 한계를 인지한 상태에서 첫 버전을 우선 완성하고, Human Evaluation을 향후 개선 과제로 두었습니다.
+**GPT 평가의 한계** — 평가자도 GPT, 생성자도 GPT인 구조이므로 자기 평가에 관대해질 가능성이 있습니다. 답변 품질별로 점수 차이는 명확하지만(좋은 답 15점 vs 나쁜 답 7점), 절대적인 평가 신뢰도는 사람 평가와의 교차 검증이 필요합니다. 이 한계를 인지한 상태에서 첫 버전을 우선 완성하고, Human Evaluation을 향후 개선 과제로 두었습니다.
 
-JWT secret key 관리 — 현재 secret key가 코드에 하드코딩되어 있습니다. 운영 환경에서는 환경변수로 분리하고 정기적으로 교체하는 절차가 필요합니다.
+**JWT secret key 관리** — 현재 secret key가 코드에 하드코딩되어 있습니다. 운영 환경에서는 환경변수로 분리하고 정기적으로 교체하는 절차가 필요합니다.
 
 ---
 
