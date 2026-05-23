@@ -24,9 +24,10 @@
 - [x] API.md 최신화
 - [x] 데모 영상 제작 (YouTube)
 - [x] AWS EC2 배포 (FastAPI + PostgreSQL + Redis + Celery)
-- [x] GitHub Actions CI — push 시 pytest 자동 실행
+- [x] GitHub Actions CI — push 시 pytest 자동 실행 (PostgreSQL/Redis 통합 테스트 포함)
 - [x] GitHub Actions CD — push 시 EC2 자동 배포
 - [x] 라이브 데모 링크 공개 (http://43.200.8.205:8000/docs)
+- [x] Rubric 기반 평가 세분화 실험 — 3항목 vs 4항목 일관성/변별력 비교 (표준편차 0.0 유지, 변별력 8점→12점 향상 확인)
 
 ---
 
@@ -35,10 +36,10 @@
 **목표:** 포트폴리오 차별화 요소 추가
 
 **할 것:**
+
 - [ ] 블루투스 마이크 호환성 개선
-- [ ] WebSocket 기반 실시간 진행률 전송
-- [ ] Rubric 기반 평가 체계 명시화
-- [ ] Human Evaluation 실험
+- [ ] WebSocket 기반 실시간 진행률 전송 (현재 0.5초 폴링 방식 대체)
+- [ ] Human Evaluation 실험 (GPT 평가와 상관계수 측정)
 - [ ] HTTPS 설정 (Let's Encrypt)
 
 ---
