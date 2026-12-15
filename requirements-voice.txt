@@ -1,0 +1,15 @@
+streamlit>=1.40,<2
+requests
+edge-tts
+sounddevice
+soundfile
+numpy
+python-dotenv
+pydantic-settings
+beautifulsoup4
+openai>=1.54
+httpx
+SQLAlchemy>=2
+fastapi>=0.115
+uvicorn
+redis

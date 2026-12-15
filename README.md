@@ -21,6 +21,34 @@
 
 [Job Agent 시리즈](https://github.com/HyeonBin0118/job-agent-v3)와 [Mock Interview AI](https://github.com/HyeonBin0118/mock-interview-ai)를 하나의 백엔드로 통합하면서 FastAPI + 비동기 처리 구조로 재설계한 프로젝트.
 
+### 한국어 개발자 면접에 맞춘 Whisper 모델 선택
+
+[Whisper V1~V6 비교 실험](https://github.com/HyeonBin0118/interview-stt)에서 직접 녹음한 36문장으로 학습한 **V2**를 대화형 면접의 기본 모델로 선택했습니다. 한 화자의 개발 문장 18개에서 목표 용어 적중 수가 5개에서 18개로 늘었고 별도 면접 답변 5개에서 문자 오류율이 9.42%에서 6.54%로 낮아졌습니다. 합성 음성을 추가한 V4~V6는 면접 답변에서 V2와 한 글자 이내의 차이를 보였습니다.
+
+### 음성 면접에서 답변의 핵심이 사라지는 문제
+
+65.6초짜리 답변에서 데이터베이스 설계 과정이 사라져, 구간별 디코더 출력과 병합된 자막을 대조했습니다. 30초를 넘는 음성만 저음량 지점에서 나눠 인식하도록 변경했습니다. 짧은 실제 답변 5개에서는 구간 분할이 오히려 문자 오류를 늘려 기존 경로를 유지했습니다.
+
+| 비교 대상 | 기존 CER | 저음량 분할 CER |
+|---|---:|---:|
+| 긴 입력 24개 · 실제 녹음 재조합 10개와 합성 14개 | 15.01% | 5.60% |
+| 별도 합성 답변 6개 · 57~64초 | 6.11% | 1.93% |
+
+별도 검증에서 두 답변의 큰 누락이 줄었고 세 답변은 동일했으며 하나는 오류가 한 글자 늘었습니다. 실제 화자는 한 명으로 다른 화자에 대한 일반화는 추가 검증이 필요합니다.
+
+[원인 분석과 실험 보고서](reports/voice-study.md) · [입력별 측정값](reports/voice-results.csv) · [실행 및 재현 방법](experiments/README.md)
+
+![발화 길이 및 구성별 문자 오류율](reports/voice-study.svg)
+
+<details>
+<summary>같은 녹음에서 빠졌던 답변을 구간별로 확인한 화면</summary>
+
+31.9~49.8초에 답변별 평가가 필요했던 이유가 보인다. 전체 인식 원문에서는 이 설명이 사라졌다. 구간별 결과에도 기술명 일부가 깨져 있어 사용자 확인이 필요하다.
+
+![구간별 자막과 최초 원문 비교](reports/long-audio-chunk-comparison.png)
+
+</details>
+
 기술 의사결정 상세: [TECH_DECISIONS](https://github.com/HyeonBin0118/ai-career-assistant-notes)
 
 ---
@@ -145,7 +173,7 @@ InterviewSession → Question → Answer → EvaluationResult
 (공고 + 이력서)    (질문 8개)  (텍스트/음성)  (GPT 평가)
 ```
 
-세션은 사용자에 종속됩니다. 텍스트 면접과 음성 면접 모두 동일한 구조에 저장되어 반복 연습 시 점수 변화를 추적할 수 있습니다.
+개인 PC용 음성 면접은 별도 SQLite 파일에 질문과 답변, 총점과 총평을 저장합니다. 이 실행 모드에서는 회원별로 기록이 분리되지 않습니다. 상세 리포트는 종료 화면에서 내려받을 수 있습니다.
 
 ---
 
@@ -177,7 +205,7 @@ InterviewSession → Question → Answer → EvaluationResult
 ```
 이름/직무 입력 (+ 선택: 채용공고 URL)
 → 면접관 음성 질문 (Edge-TTS)
-→ 마이크 답변 → Whisper 인식 → 꼬리질문 생성
+→ 마이크 답변 → 로컬 Whisper V2 → 기술 용어 교정 및 자막 확인 → 꼬리질문 생성
 → 10턴 반복 후 항목별 평가 리포트
 → 대화 기록 DB 저장
 ```

@@ -3,7 +3,8 @@
 """
 
 from dotenv import load_dotenv
-load_dotenv(dotenv_path=r"C:\Users\VisualS2\Desktop\AI_LAB\git\ai-career-assistant\.env")
+from pathlib import Path
+load_dotenv(Path(__file__).with_name(".env"))
 
 import streamlit as st
 import sys
@@ -17,13 +18,23 @@ import sounddevice as sd
 sys.path.append(os.path.dirname(__file__))
 
 from voice.recorder import record_until_silence, cleanup_audio_file
-from voice.stt import transcribe
-from voice.tts import speak
-from openai import OpenAI
+from voice.personalized import ready, recognize, accept, compare_segments
+from voice.glossary import Glossary, suggestions
+from voice.tts import speak as play_speech
+from openai import OpenAI, OpenAIError
 from app.services.interview import crawl_job_posting, extract_job_info
 
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-API_BASE = "http://localhost:8000/api/v1"
+client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"), timeout=35, max_retries=1)
+API_BASE = os.getenv("CAREER_API_BASE", "http://localhost:8000/api/v1")
+
+
+def speak(text):
+    if not st.session_state.get("enable_speech", True):
+        return
+    try:
+        play_speech(text)
+    except Exception:
+        st.session_state.voice_notice = "음성 출력에 실패했습니다. 화면에서 질문을 확인하거나 다시 듣기를 눌러 주세요."
 
 VOICE_SYSTEM_PROMPT = """당신은 IT 기업의 시니어 개발자 면접관입니다.
 다음 규칙을 반드시 지키세요:
@@ -179,31 +190,44 @@ def render_sidebar() -> str:
         st.markdown("**📌 메뉴**")
         page = st.radio(
             "메뉴",
-            ["🏠 홈", "📝 자소서 작성", "🎤 텍스트 기반 면접", "🗣️ 음성 대화형 면접", "📋 연습 기록"],
+            ["🗣️ 음성 대화형 면접", "📋 연습 기록"] if os.getenv("CAREER_VOICE_ONLY") == "1"
+            else ["🏠 홈", "📝 자소서 작성", "🎤 텍스트 기반 면접", "🗣️ 음성 대화형 면접", "📋 연습 기록"],
             label_visibility="collapsed",
             )
         st.divider()
 
         # 마이크 설정 (면접 관련 페이지에서만 표시)
         if "음성 대화형" in page:
-            devices = sd.query_devices()
+            try:
+                devices = sd.query_devices()
+            except sd.PortAudioError:
+                devices = []
             input_devices = {
                 f"{i}: {d['name']}": i
                 for i, d in enumerate(devices)
                 if d["max_input_channels"] > 0
             }
             st.markdown("### 🎙️ 마이크 설정")
-            selected = st.selectbox("마이크 선택", list(input_devices.keys()))
-            st.session_state.mic_index = input_devices[selected]
+            selected = st.selectbox("마이크 선택", list(input_devices) or ["마이크 없음"])
+            st.session_state.mic_index = input_devices.get(selected)
+            st.checkbox("면접관 음성 출력", value=True, key="enable_speech")
 
             st.markdown("### 🧠 STT 모델")
             model_map = {
+                "로컬 Whisper V2": "local-v2",
                 "base (빠름)": "base",
                 "medium (권장)": "medium",
                 "large (정확)": "large",
             }
-            selected_model = st.selectbox("Whisper 모델", list(model_map.keys()), index=1)
+            selected_model = st.selectbox("Whisper 모델", list(model_map.keys()), index=0)
             st.session_state.whisper_model = model_map[selected_model]
+            if model_map[selected_model] == "local-v2" and not ready():
+                st.warning("V2 서버에 연결되지 않았어요. serve_v2.py를 실행하거나 다른 모델을 선택하세요.")
+            if st.session_state.whisper_model == "local-v2":
+                st.checkbox("30초 넘는 답변 구간 분할", key="split_long", value=True,
+                            help="짧은 답변은 한 번에 처리합니다. 긴 답변은 소리가 작은 지점에서 나눠 인식합니다.")
+            st.checkbox("꼬리질문 전 자막 확인", value=True, key="review_stt",
+                        help="끄면 자동 표기만 적용하고 다음 질문으로 이어집니다.")
 
             if "음성 대화형" in page:
                 st.markdown("### 🔇 무음 감지")
@@ -213,14 +237,16 @@ def render_sidebar() -> str:
                     "높음 - 블루투스 (0.03)": 0.03,
                     "매우 높음 (0.05)": 0.05,
                 }
-                sel_thresh = st.selectbox("무음 감지 임계값", list(threshold_map.keys()), index=2)
+                sel_thresh = st.selectbox("무음 감지 임계값", list(threshold_map.keys()), index=1)
                 st.session_state.silence_threshold = threshold_map[sel_thresh]
+                st.slider("말을 멈춘 뒤 기다리는 시간(초)", 1, 10, 4, key="silence_seconds")
+                st.caption("최대 녹음 시간은 120초입니다.")
 
                 st.markdown("### ⌨️ 입력 방식")
                 st.session_state.input_mode = st.radio(
                     "답변 입력 방식",
                     ["🎙️ 음성 입력", "⌨️ 텍스트 입력"],
-                    index=1,
+                    index=0 if input_devices else 1,
                 )
 
     return page
@@ -540,17 +566,30 @@ def _show_text_feedback(feedback: dict, q: dict):
 # ──────────────────────────────────────────────
 
 def handle_voice_answer(answer_text: str):
-    """음성 답변 처리 - 히스토리 추가 후 꼬리질문 or 종료"""
-    st.session_state.voice_history.append({"role": "user", "content": answer_text})
-    st.session_state.voice_turn += 1
+    state = st.session_state
+    history = state.voice_history + [{"role": "user", "content": answer_text}]
+    finished = state.voice_turn + 1 >= 10
+    try:
+        if finished:
+            closing = "수고하셨습니다. 오늘 면접은 여기서 마치겠습니다. 좋은 결과 있으시길 바랍니다."
+            history.append({"role": "assistant", "content": closing})
+            with st.spinner("면접 결과 분석 중..."):
+                report = generate_voice_report(history, state.get("voice_job_info"))
+        else:
+            with st.spinner("면접관이 생각 중..."):
+                next_q = get_next_question(history, state.get("voice_job_info"))
+            history.append({"role": "assistant", "content": next_q})
+    except (OpenAIError, ValueError, IndexError, AttributeError) as exc:
+        state.voice_retry = (answer_text, type(exc).__name__)
+        st.rerun()
+        return
 
-    if st.session_state.voice_turn >= 10:
-        closing = "수고하셨습니다. 오늘 면접은 여기서 마치겠습니다. 좋은 결과 있으시길 바랍니다."
-        st.session_state.voice_history.append({"role": "assistant", "content": closing})
+    state.pop("voice_retry", None)
+    state.voice_history = history
+    state.voice_turn += 1
+    if finished:
+        state.voice_report = report
         speak(closing)
-        with st.spinner("면접 결과 분석 중..."):
-            report = generate_voice_report(st.session_state.voice_history, st.session_state.get("voice_job_info"))
-            st.session_state.voice_report = report
         with st.spinner("면접 기록 저장 중..."):
             result = save_voice_to_db(
                 st.session_state.get("voice_name", ""),
@@ -559,14 +598,13 @@ def handle_voice_answer(answer_text: str):
                 st.session_state.voice_history,
                 report,
             )
-            if "error" not in result:
-                st.session_state.voice_saved_id = result.get("session_id")
+            if result.get("session_id"):
+                st.session_state.voice_saved_id = result["session_id"]
+            else:
+                st.session_state.voice_save_error = True
         st.session_state.voice_finished = True
     else:
-        with st.spinner("면접관이 생각 중..."):
-            next_q = get_next_question(st.session_state.voice_history, st.session_state.get("voice_job_info"))
-            st.session_state.voice_history.append({"role": "assistant", "content": next_q})
-            speak(next_q)
+        speak(next_q)
 
     st.rerun()
 
@@ -575,13 +613,22 @@ def record_with_ui():
     """마이크 녹음 + 실시간 스펙트럼 표시 후 STT 변환"""
     shared_state = {"level": 0.0, "done": False, "path": None}
 
+    mic = st.session_state.get("mic_index")
+    threshold = st.session_state.get("silence_threshold", 0.02)
+    delay = st.session_state.get("silence_seconds", 4)
+    model = st.session_state.whisper_model
+    if model == "local-v2" and not ready():
+        st.error("V2 서버를 시작하거나 사이드바에서 기존 Whisper 모델을 선택해 주세요.")
+        return
+
     def _record():
-        shared_state["path"] = record_until_silence(
-            device_index=st.session_state.get("mic_index"),
-            shared_state=shared_state,
-            silence_threshold=st.session_state.get("silence_threshold", 0.02),
-        )
-        shared_state["done"] = True
+        try:
+            shared_state["path"] = record_until_silence(
+                device_index=mic, shared_state=shared_state, silence_threshold=threshold, silence_seconds=delay)
+        except Exception as exc:
+            shared_state["error"] = str(exc)
+        finally:
+            shared_state["done"] = True
 
     t = threading.Thread(target=_record)
     t.start()
@@ -597,22 +644,141 @@ def record_with_ui():
 
     audio_path = shared_state["path"]
     if not audio_path:
-        st.warning("녹음에 실패했습니다.")
+        st.warning(shared_state.get("error", "음성을 감지하지 못했습니다. 마이크와 무음 감지 설정을 확인하세요."))
         return
-    with st.spinner("답변 인식 중..."):
-        text = transcribe(audio_path, st.session_state.get("whisper_model", "medium"))
+    st.session_state.voice_capture_alert = (
+        "시간 제한에 도달해 끝부분을 확인해 주세요." if shared_state.get("limit")
+        else "마이크 입력 중 경고가 발생했습니다. 빠진 구간이 있는지 확인해 주세요." if shared_state.get("device_warning") else "")
+    try:
+        if model == "local-v2":
+            st.session_state.voice_waiting_wav = Path(audio_path).read_bytes()
+            process_audio(st.session_state.voice_waiting_wav, model)
+        else:
+            process_audio(audio_path, model)
+    finally:
         cleanup_audio_file(audio_path)
-    if text:
-        handle_voice_answer(text)
+
+
+def process_audio(source, model):
+    state = st.session_state
+    try:
+        with st.spinner("답변 인식 중..."):
+            review = recognize(source, model, state.voice_glossary,
+                               split_long=state.get("split_long", True))
+    except ModuleNotFoundError:
+        st.error("기존 모델 사용 시 openai-whisper와 FFmpeg가 필요합니다.")
+        return
+    except Exception as exc:
+        if model == "local-v2":
+            state.voice_audio_error = type(exc).__name__
+            st.rerun()
+        else:
+            st.error(f"음성 인식 실패 · {exc}")
+        return
+    state.pop("voice_waiting_wav", None)
+    state.pop("voice_audio_error", None)
+    if state.review_stt or review.get("needs_review") or state.get("voice_capture_alert"):
+        review["wav"] = source if isinstance(source, bytes) else Path(source).read_bytes()
+        review["model"] = model
+        state.voice_pending = review
+        state.voice_edit = review["normalized"]
+        st.rerun()
     else:
-        st.warning("답변이 인식되지 않았습니다.")
+        handle_voice_answer(review["normalized"])
+
+
+def apply_candidate(index):
+    review = st.session_state.voice_pending
+    if st.session_state.voice_edit == review["normalized"]:
+        accept(review, index)
+        st.session_state.voice_edit = review["normalized"]
+
+
+def review_answer():
+    review = st.session_state.voice_pending
+    st.subheader("답변 확인")
+    if st.session_state.get("voice_capture_alert"):
+        st.warning(st.session_state.voice_capture_alert)
+    if review.get("wav"):
+        st.caption("녹음 원본 · 답변을 제출하거나 다시 녹음하면 이 화면에서 사라집니다.")
+        st.audio(review["wav"], format="audio/wav")
+        if review.get("strategy") == "quiet":
+            st.caption(f'{review["duration"]:.1f}초 · 저음량 지점에서 {len(review["segments"])}개 구간으로 나눠 인식했습니다.')
+            if review.get("needs_review"):
+                st.warning("빈 구간 또는 깨진 글자가 있어요. 아래 구간별 자막을 확인한 뒤 답변을 수정해 주세요.")
+            if "full_comparison" not in review and st.button("분할 전 결과와 비교"):
+                try:
+                    review["full_comparison"] = recognize(
+                        review["wav"], "local-v2", st.session_state.voice_glossary, split_long=False)["raw"]
+                except Exception as exc:
+                    st.error(f"비교 실패 · {type(exc).__name__}")
+            if "full_comparison" in review:
+                st.caption("기존 방식 · 비교용")
+                st.text(review["full_comparison"])
+        if os.getenv("CAREER_VOICE_ONLY") == "1" and st.button("원본 WAV와 인식 결과를 이 PC에 저장"):
+            from hashlib import sha256
+            from uuid import uuid4
+            digest = sha256(review["wav"]).hexdigest()
+            dest = Path("local_data/recordings") / (digest[:12] + "-" + uuid4().hex[:8])
+            try:
+                dest.mkdir(parents=True)
+                wav = dest / "original.wav"
+                wav.write_bytes(review["wav"])
+                if sha256(wav.read_bytes()).hexdigest() != digest:
+                    raise OSError("WAV 검증 실패")
+                info = {k: review.get(k) for k in ("raw", "segments", "model", "strategy", "full_comparison")}
+                info["sha256"] = digest
+                (dest / "recognition.json").write_text(
+                    json.dumps(info, ensure_ascii=False, indent=2), encoding="utf8")
+                st.success(f"저장 완료 · {wav.resolve()}")
+            except OSError as exc:
+                st.error(f"저장 실패 · {exc}")
+        if review.get("model") == "local-v2":
+            if "segments" not in review and review.get("duration", 60) > 22 and st.button("같은 녹음 구간별로 비교"):
+                try:
+                    with st.spinner("로컬 V2로 구간별 인식 중…"):
+                        review["segments"] = compare_segments(review["wav"])
+                except Exception as exc:
+                    st.error(f"구간별 인식 실패 · {exc}")
+            if "segments" in review:
+                st.caption("구간별 원문 · 시간은 녹음 시작 기준입니다.")
+                for start, stop, line in review["segments"]:
+                    st.text(f"{start:.1f}–{stop:.1f}초  {line or '(인식 결과 없음)'}")
+    # Refresh suggestions for an already recorded answer without replacing edits.
+    glossary = st.session_state.voice_glossary
+    review["suggestions"] = suggestions(review["normalized"], glossary.resume | glossary.job)
+    with st.expander("인식 원문 보기"):
+        st.text(review["raw"])
+        if st.button("원문으로 되돌리기"):
+            st.session_state.voice_edit = review["raw"]
+    if "voice_edit" not in st.session_state:
+        st.session_state.voice_edit = review["normalized"]
+    if review["changes"] and st.session_state.voice_edit == review["normalized"]:
+        st.caption("자동 표기 · " + ", ".join(
+            c["original"] + " → " + c["term"] for c in review["changes"]))
+    text = st.text_area("면접관에게 보낼 답변", key="voice_edit", height=140)
+    if text == review["normalized"]:
+        for i, opt in enumerate(review["suggestions"]):
+            if opt.get("reason"):
+                st.caption(f'추천 근거 · {opt["reason"]}과 면접 용어 목록을 참고했어요. 프로그래밍 언어를 뜻했다면 그대로 두세요.')
+            st.button(f'{opt["original"]} → {opt["term"]}', key=f"candidate_{i}",
+                      on_click=apply_candidate, args=(i,))
+    if st.button("이 답변으로 진행", type="primary", disabled=not text.strip()):
+        del st.session_state.voice_pending
+        handle_voice_answer(text.strip())
+    if st.button("다시 녹음하기"):
+        del st.session_state.voice_pending
+        st.rerun()
 
 
 def show_voice_interview():
     """음성 대화형 면접 페이지"""
     st.title("🗣️ 음성 대화형 면접")
 
-    # 세션 상태 초기화
+    if st.session_state.get("voice_notice"):
+        st.warning(st.session_state.pop("voice_notice"))
+    if os.getenv("CAREER_VOICE_ONLY") == "1":
+        st.caption("개인 PC 연습용 · 기록은 이 PC에 저장됩니다. 질문과 평가에는 OpenAI API, 음성 출력에는 Edge TTS를 사용합니다.")
     if "voice_started" not in st.session_state:
         st.session_state.voice_started = False
         st.session_state.voice_history = []
@@ -628,6 +794,8 @@ def show_voice_interview():
         job_url = st.text_input("채용공고 URL (선택)", placeholder="https://www.jobkorea.co.kr/...")
         st.caption("URL 입력 시 공고 맞춤 꼬리질문이 생성됩니다.")
 
+        resume = st.text_area("이력서 또는 기술 목록 (선택)", placeholder="FastAPI, Redis, Docker, QLoRA",
+                              help="용어 추출에만 사용합니다. 이력서 원문은 면접관에게 보내지 않습니다.")
         if st.button("면접 시작", disabled=not (name and role)):
             job_info = None
             if job_url:
@@ -639,10 +807,16 @@ def show_voice_interview():
                     except Exception as e:
                         st.warning(f"공고 분석 실패: {e}. 일반 질문으로 진행합니다.")
             with st.spinner("면접관이 준비 중입니다..."):
-                first_q = get_opening_question(name, role, job_info)
+                try:
+                    first_q = get_opening_question(name, role, job_info)
+                except (OpenAIError, ValueError, IndexError, AttributeError) as exc:
+                    st.error(f"첫 질문 생성 실패 ({type(exc).__name__}). API 연결과 키, 사용 한도를 확인한 뒤 면접 시작을 다시 눌러 주세요.")
+                    return
                 st.session_state.voice_history.append({"role": "assistant", "content": first_q})
                 st.session_state.voice_name = name
                 st.session_state.voice_role = role
+                st.session_state.voice_glossary = Glossary.extract(
+                    resume, json.dumps(job_info or {}, ensure_ascii=False))
                 st.session_state.voice_job_info = job_info
                 st.session_state.voice_started = True
                 speak(first_q)
@@ -652,6 +826,11 @@ def show_voice_interview():
     # ── 종료: 리포트 ──
     if st.session_state.voice_finished:
         st.success("면접이 종료되었습니다.")
+        if st.session_state.get("voice_save_error"):
+            st.error("면접 기록을 저장하지 못했습니다. 아래 리포트를 다운로드하세요.")
+        st.download_button("대화와 리포트 저장", json.dumps({
+            "conversation": st.session_state.voice_history, "report": st.session_state.voice_report},
+            ensure_ascii=False, indent=2), "interview.json", "application/json")
         if st.session_state.get("voice_saved_id"):
             st.info(f"📁 기록 저장 완료 (세션 ID: {st.session_state.voice_saved_id})")
 
@@ -669,6 +848,8 @@ def show_voice_interview():
             st.markdown(f"### 🏆 총점: {total}/50")
             st.progress(total / 50)
             st.markdown(f"**💬 총평:** {report.get('summary', '')}")
+            if st.session_state.enable_speech and st.button("총평 듣기"):
+                speak(report.get("summary", ""))
             st.markdown("**✅ 잘한 점**")
             for s in report.get("strengths", []):
                 st.markdown(f"- {s}")
@@ -699,7 +880,35 @@ def show_voice_interview():
         st.markdown(f"**{label}**: {msg['content']}")
     st.divider()
 
-    if st.session_state.get("input_mode") == "⌨️ 텍스트 입력":
+    glossary = st.session_state.voice_glossary
+    terms = sorted(glossary.resume | glossary.job)
+    if terms:
+        st.caption("면접 용어 · " + " · ".join(terms))
+    if st.session_state.enable_speech and st.button("질문 다시 듣기"):
+        speak(st.session_state.voice_history[-1]["content"])
+    if st.session_state.get("voice_waiting_wav"):
+        st.warning("인식을 완료하지 못해 녹음을 보관했습니다. V2 서버를 확인하거나 분할 설정을 바꿔 보세요.")
+        st.audio(st.session_state.voice_waiting_wav, format="audio/wav")
+        if st.button("같은 녹음으로 V2 재시도"):
+            process_audio(st.session_state.voice_waiting_wav, "local-v2")
+        if st.button("녹음 버리고 다시 답변"):
+            del st.session_state.voice_waiting_wav
+            st.session_state.pop("voice_audio_error", None)
+            st.rerun()
+        return
+    if st.session_state.get("voice_retry"):
+        previous, error = st.session_state.voice_retry
+        st.warning(f"면접관 응답 실패 ({error}). 현재 세션에 답변을 보관했습니다.")
+        st.text(previous)
+        if st.button("같은 답변으로 재시도"):
+            handle_voice_answer(previous)
+        if st.button("답변 취소"):
+            del st.session_state.voice_retry
+            st.rerun()
+        return
+    if st.session_state.get("voice_pending"):
+        review_answer()
+    elif st.session_state.get("input_mode") == "⌨️ 텍스트 입력":
         text_answer = st.text_area("답변을 입력하세요", height=100)
         if st.button("제출"):
             if text_answer.strip():

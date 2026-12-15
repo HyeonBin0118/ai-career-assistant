@@ -33,3 +33,4 @@ uploads/
 *.webm
 *.m4a
 test_async.mp3
+local_data/
